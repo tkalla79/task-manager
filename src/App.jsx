@@ -1,5 +1,7 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import "./App.css";
+import ScraperView from "./ScraperView.jsx";
+import ScrapedDataView from "./ScrapedDataView.jsx";
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
   PieChart, Pie, Cell, CartesianGrid, Legend, LineChart, Line,
@@ -1413,12 +1415,15 @@ export default function App() {
     { id:"alerts", label:"Alerty", icon:"🔔", badge:overdueCount+blockedCount },
     { id:"team", label:"Zespół", icon:"⚙️" },
     { id:"notifications", label:"Powiadomienia", icon:"📧", badge:notifLogs.filter(l=>!l.success).length||undefined },
+    { id:"scraper", label:"Web Scraper", icon:"🌐" },
+    { id:"scraped-data", label:"Zebrane dane", icon:"📰" },
   ];
 
   const viewTitles = {
     dashboard:"Dashboard KPI", kanban:"Kanban Board", tasks:"Lista zadań",
     timeline:"Timeline / Gantt", workload:"Obciążenie zespołu", alerts:"Centrum alertów",
-    team:"Zarządzanie zespołem", notifications:"Log powiadomień e-mail"
+    team:"Zarządzanie zespołem", notifications:"Log powiadomień e-mail",
+    scraper:"Web Scraper — Źródła", "scraped-data":"Zebrane dane i streszczenia"
   };
 
   return (
@@ -1483,6 +1488,8 @@ export default function App() {
             {view === "alerts" && <AlertsView tasks={tasks} team={team} onEditTask={openEditTask} />}
             {view === "team" && <TeamView team={team} tasks={tasks} onEditMember={openEditMember} onDeleteMember={openDeleteMember} onAddMember={openAddMember} />}
             {view === "notifications" && <NotificationLogView logs={notifLogs} />}
+            {view === "scraper" && <ScraperView />}
+            {view === "scraped-data" && <ScrapedDataView />}
           </div>
         </main>
       </div>
