@@ -37,6 +37,20 @@ const ScheduleBadge = ({ source }) => {
   return <span style={{ fontSize: 11, color: "var(--cyan)" }}>{desc}{typeLabel}</span>;
 };
 
+const ErrorBanner = ({ message, onDismiss }) => {
+  if (!message) return null;
+  return (
+    <div style={{
+      background: "#ef444418", border: "1px solid #ef444440", borderRadius: 8,
+      padding: "10px 16px", marginBottom: 12, display: "flex", alignItems: "flex-start", gap: 10,
+    }}>
+      <span style={{ color: "var(--red)", fontSize: 16, flexShrink: 0 }}>!</span>
+      <div style={{ flex: 1, fontSize: 12.5, color: "var(--red)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{message}</div>
+      {onDismiss && <button className="btn-icon" onClick={onDismiss} style={{ color: "var(--red)" }}>✕</button>}
+    </div>
+  );
+};
+
 // ──────────────────────────────────────────────
 // Add/Edit Source Modal
 // ──────────────────────────────────────────────
@@ -184,6 +198,96 @@ const SourceFormModal = ({ open, onClose, onSave, editSource }) => {
 };
 
 // ──────────────────────────────────────────────
+// Preview Modal
+// ──────────────────────────────────────────────
+const PreviewModal = ({ open, onClose, url }) => {
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (!open || !url) return;
+    setLoading(true);
+    setError(null);
+    setItems([]);
+    fetch(`${API}/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+        setItems(data.items || []);
+      })
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
+  }, [open, url]);
+
+  if (!open) return null;
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" style={{ maxWidth: 700, maxHeight: "85vh" }} onClick={e => e.stopPropagation()}>
+        <div className="modal-header">
+          <h3>Podgląd scrapingu</h3>
+          <button className="btn-icon" onClick={onClose}>✕</button>
+        </div>
+        <div className="modal-body" style={{ maxHeight: "65vh", overflowY: "auto" }}>
+          <div style={{ fontSize: 11, color: "var(--text3)", marginBottom: 12, wordBreak: "break-all" }}>{url}</div>
+
+          {loading && (
+            <div style={{ textAlign: "center", padding: 32, color: "var(--text3)" }}>
+              <div style={{ fontSize: 28, marginBottom: 8, animation: "fadeIn .3s" }}>⏳</div>
+              <div style={{ fontSize: 13 }}>Pobieranie i analizowanie strony...</div>
+            </div>
+          )}
+
+          {error && <ErrorBanner message={error} />}
+
+          {!loading && !error && items.length === 0 && (
+            <div style={{ textAlign: "center", padding: 24, color: "var(--text3)", fontSize: 13 }}>
+              Nie znaleziono nagłówków ani linków na tej stronie.
+            </div>
+          )}
+
+          {!loading && items.length > 0 && (
+            <>
+              <div style={{ fontSize: 12, color: "var(--green)", fontWeight: 600, marginBottom: 10 }}>
+                Znaleziono {items.length} elementów
+              </div>
+              {items.map((item, i) => (
+                <div key={i} style={{
+                  background: "var(--surface2)", border: "1px solid var(--border)",
+                  borderRadius: 6, padding: "8px 12px", marginBottom: 6,
+                }}>
+                  <div style={{ fontWeight: 600, fontSize: 12.5, color: "#f1f5f9", marginBottom: 2 }}>
+                    {item.title || "(brak tytułu)"}
+                  </div>
+                  {item.link && (
+                    <div style={{ fontSize: 10.5, color: "var(--blue)", wordBreak: "break-all" }}>
+                      {item.link.length > 90 ? item.link.substring(0, 90) + "..." : item.link}
+                    </div>
+                  )}
+                  {item.content && (
+                    <div style={{ fontSize: 10.5, color: "var(--text3)", marginTop: 4, maxHeight: 40, overflow: "hidden" }}>
+                      {item.content.substring(0, 200)}...
+                    </div>
+                  )}
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+        <div className="modal-footer">
+          <button className="btn btn-ghost" onClick={onClose}>Zamknij</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ──────────────────────────────────────────────
 // Confirm Dialog
 // ──────────────────────────────────────────────
 const ConfirmDeleteModal = ({ open, onClose, onConfirm, sourceName }) => {
@@ -215,7 +319,10 @@ export default function ScraperView() {
   const [showForm, setShowForm] = useState(false);
   const [editSource, setEditSource] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState(null);
   const [scraping, setScraping] = useState({}); // sourceId -> true
+  const [scrapeErrors, setScrapeErrors] = useState({}); // sourceId -> error message
+  const [globalError, setGlobalError] = useState(null);
   const [toast, setToast] = useState(null);
   const [openaiConfigured, setOpenaiConfigured] = useState(false);
 
@@ -231,11 +338,16 @@ export default function ScraperView() {
         fetch(`${API}/stats`),
         fetch(`${API}/openai-status`),
       ]);
+      if (!srcRes.ok) throw new Error(`Serwer zwrócił błąd ${srcRes.status}`);
       setSources(await srcRes.json());
       setStats(await statsRes.json());
       setOpenaiConfigured((await aiRes.json()).configured);
+      setGlobalError(null);
     } catch (err) {
-      showToast("Błąd połączenia z serwerem scraper", "error");
+      setGlobalError(
+        `Nie można połączyć z serwerem scraper (port 3001). ` +
+        `Upewnij się, że backend działa: npm run dev:server\n\nSzczegóły: ${err.message}`
+      );
     } finally {
       setLoading(false);
     }
@@ -246,10 +358,12 @@ export default function ScraperView() {
   const handleSaveSource = async (data, editId) => {
     try {
       if (editId) {
-        await fetch(`${API}/sources/${editId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+        const res = await fetch(`${API}/sources/${editId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+        if (!res.ok) { const d = await res.json(); throw new Error(d.error || `HTTP ${res.status}`); }
         showToast("Źródło zaktualizowane");
       } else {
-        await fetch(`${API}/sources`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+        const res = await fetch(`${API}/sources`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+        if (!res.ok) { const d = await res.json(); throw new Error(d.error || `HTTP ${res.status}`); }
         showToast("Źródło dodane");
       }
       fetchSources();
@@ -272,7 +386,8 @@ export default function ScraperView() {
 
   const handleFreeze = async (id, frozen) => {
     try {
-      await fetch(`${API}/sources/${id}/${frozen ? "unfreeze" : "freeze"}`, { method: "POST" });
+      const res = await fetch(`${API}/sources/${id}/${frozen ? "unfreeze" : "freeze"}`, { method: "POST" });
+      if (!res.ok) { const d = await res.json(); throw new Error(d.error || `HTTP ${res.status}`); }
       showToast(frozen ? "Źródło odblokowane" : "Źródło zamrożone");
       fetchSources();
     } catch (err) {
@@ -282,17 +397,21 @@ export default function ScraperView() {
 
   const handleScrapeNow = async (id) => {
     setScraping(p => ({ ...p, [id]: true }));
+    setScrapeErrors(p => { const n = { ...p }; delete n[id]; return n; });
     try {
       const res = await fetch(`${API}/sources/${id}/scrape`, { method: "POST" });
       const data = await res.json();
-      if (data.error) {
-        showToast("Błąd scrapingu: " + data.error, "error");
+      if (!res.ok || data.error) {
+        setScrapeErrors(p => ({ ...p, [id]: data.error || `HTTP ${res.status}` }));
+        showToast("Scraping nie powiódł się", "error");
       } else {
         showToast(`Pobrano ${data.itemsCount} elementów z ${data.url}`);
+        setScrapeErrors(p => { const n = { ...p }; delete n[id]; return n; });
       }
       fetchSources();
     } catch (err) {
-      showToast("Błąd scrapingu: " + err.message, "error");
+      setScrapeErrors(p => ({ ...p, [id]: `Brak połączenia z serwerem: ${err.message}` }));
+      showToast("Błąd scrapingu", "error");
     } finally {
       setScraping(p => ({ ...p, [id]: false }));
     }
@@ -324,6 +443,9 @@ export default function ScraperView() {
 
   return (
     <div>
+      {/* Global connection error */}
+      <ErrorBanner message={globalError} onDismiss={() => setGlobalError(null)} />
+
       {/* Stats cards */}
       <div className="stat-grid">
         <div className="stat-card">
@@ -384,6 +506,11 @@ export default function ScraperView() {
                   <td>
                     <div style={{ fontWeight: 600, fontSize: 13, color: "#f1f5f9", marginBottom: 2 }}>{src.name}</div>
                     <div style={{ fontSize: 11, color: "var(--text3)", wordBreak: "break-all" }}>{src.url}</div>
+                    {scrapeErrors[src.id] && (
+                      <div style={{ marginTop: 4, fontSize: 11, color: "var(--red)", background: "#ef444410", padding: "4px 8px", borderRadius: 4, lineHeight: 1.4 }}>
+                        {scrapeErrors[src.id]}
+                      </div>
+                    )}
                   </td>
                   <td><StatusBadge status={src.status} /></td>
                   <td><ScheduleBadge source={src} /></td>
@@ -391,14 +518,21 @@ export default function ScraperView() {
                     {src.last_scraped_at ? new Date(src.last_scraped_at + "Z").toLocaleString("pl-PL") : "—"}
                   </td>
                   <td>
-                    <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
+                    <div style={{ display: "flex", gap: 4, justifyContent: "flex-end", flexWrap: "wrap" }}>
+                      <button
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => setPreviewUrl(src.url)}
+                        title="Podgląd — sprawdź co zostanie pobrane"
+                      >
+                        👁 Podgląd
+                      </button>
                       <button
                         className="btn btn-sm btn-primary"
                         onClick={() => handleScrapeNow(src.id)}
                         disabled={scraping[src.id] || src.status === "frozen"}
-                        title="Scraping teraz"
+                        title="Uruchom scraping teraz"
                       >
-                        {scraping[src.id] ? "⏳" : "▶"} Scrape
+                        {scraping[src.id] ? "⏳ Pobieram..." : "▶ Scrape"}
                       </button>
                       <button
                         className="btn btn-sm btn-ghost"
@@ -443,6 +577,11 @@ export default function ScraperView() {
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDelete}
         sourceName={deleteTarget?.name || ""}
+      />
+      <PreviewModal
+        open={!!previewUrl}
+        onClose={() => setPreviewUrl(null)}
+        url={previewUrl}
       />
 
       {/* Toast */}

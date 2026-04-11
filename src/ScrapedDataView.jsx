@@ -18,6 +18,8 @@ export default function ScrapedDataView() {
     setTimeout(() => setToast(null), 4000);
   };
 
+  const [connectionError, setConnectionError] = useState(null);
+
   const fetchData = useCallback(async () => {
     try {
       const [itemsRes, sourcesRes, aiRes] = await Promise.all([
@@ -25,11 +27,16 @@ export default function ScrapedDataView() {
         fetch(`${API}/sources`),
         fetch(`${API}/openai-status`),
       ]);
+      if (!itemsRes.ok) throw new Error(`Serwer zwrócił błąd ${itemsRes.status}`);
       setItems(await itemsRes.json());
       setSources(await sourcesRes.json());
       setOpenaiConfigured((await aiRes.json()).configured);
+      setConnectionError(null);
     } catch (err) {
-      showToast("Błąd pobierania danych", "error");
+      setConnectionError(
+        `Nie można połączyć z serwerem scraper (port 3001). ` +
+        `Upewnij się, że backend działa: npm run dev:server\n\nSzczegóły: ${err.message}`
+      );
     } finally {
       setLoading(false);
     }
@@ -42,8 +49,8 @@ export default function ScrapedDataView() {
     try {
       const res = await fetch(`${API}/items/${itemId}/summarize`, { method: "POST" });
       const data = await res.json();
-      if (data.error) {
-        showToast("Błąd: " + data.error, "error");
+      if (!res.ok || data.error) {
+        showToast("Błąd streszczenia: " + (data.error || `HTTP ${res.status}`), "error");
       } else {
         showToast("Streszczenie wygenerowane");
         // Update item locally
@@ -105,6 +112,18 @@ export default function ScrapedDataView() {
 
   return (
     <div>
+      {/* Connection error */}
+      {connectionError && (
+        <div style={{
+          background: "#ef444418", border: "1px solid #ef444440", borderRadius: 8,
+          padding: "10px 16px", marginBottom: 12, display: "flex", alignItems: "flex-start", gap: 10,
+        }}>
+          <span style={{ color: "var(--red)", fontSize: 16, flexShrink: 0 }}>!</span>
+          <div style={{ flex: 1, fontSize: 12.5, color: "var(--red)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{connectionError}</div>
+          <button className="btn-icon" onClick={() => setConnectionError(null)} style={{ color: "var(--red)" }}>✕</button>
+        </div>
+      )}
+
       {/* Filter bar */}
       <div className="filter-bar">
         <div className="search-box">

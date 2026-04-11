@@ -2,18 +2,82 @@ import axios from "axios";
 import * as cheerio from "cheerio";
 import { insertScrapedItems, markScraped, getSourceById } from "./db.js";
 
-const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+// Rotating User-Agent pool
+const USER_AGENTS = [
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_4) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:125.0) Gecko/20100101 Firefox/125.0",
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_4) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+];
+
+function randomUA() {
+  return USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Fetch URL with retry + exponential backoff.
+ * Returns axios response or throws with a user-friendly message.
+ */
+async function fetchWithRetry(url, retries = 3) {
+  let lastError;
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      const response = await axios.get(url, {
+        headers: {
+          "User-Agent": randomUA(),
+          "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7",
+        },
+        timeout: 30000,
+        maxRedirects: 5,
+      });
+      return response;
+    } catch (err) {
+      lastError = err;
+      const status = err.response?.status;
+
+      // Don't retry on client errors (4xx) except 429
+      if (status && status >= 400 && status < 500 && status !== 429) {
+        break;
+      }
+
+      if (attempt < retries) {
+        const delay = Math.pow(2, attempt) * 1000; // 2s, 4s
+        console.log(`[Scraper] Attempt ${attempt}/${retries} failed for ${url}, retrying in ${delay}ms...`);
+        await sleep(delay);
+      }
+    }
+  }
+
+  // Build user-friendly error message
+  const status = lastError.response?.status;
+  if (status === 403) {
+    throw new Error(`Strona ${url} blokuje dostep (HTTP 403 Forbidden). Sprobuj inny URL lub sprawdz czy strona nie wymaga autoryzacji.`);
+  } else if (status === 404) {
+    throw new Error(`Strona ${url} nie istnieje (HTTP 404 Not Found). Sprawdz poprawnosc adresu URL.`);
+  } else if (status === 429) {
+    throw new Error(`Zbyt wiele zapytan do ${url} (HTTP 429). Sprobuj ponownie za chwile.`);
+  } else if (status && status >= 500) {
+    throw new Error(`Serwer ${url} zwrocil blad (HTTP ${status}). Sprobuj ponownie pozniej.`);
+  } else if (lastError.code === "ECONNREFUSED") {
+    throw new Error(`Nie mozna polaczyc z ${url} — serwer odmowil polaczenia.`);
+  } else if (lastError.code === "ENOTFOUND") {
+    throw new Error(`Nie znaleziono domeny ${url}. Sprawdz poprawnosc adresu URL.`);
+  } else if (lastError.code === "ECONNABORTED" || lastError.message?.includes("timeout")) {
+    throw new Error(`Przekroczono czas oczekiwania na odpowiedz z ${url} (timeout 30s).`);
+  }
+  throw new Error(`Blad pobierania ${url}: ${lastError.message}`);
+}
 
 /**
  * Scrape a URL for headlines (h1-h3) and links.
  * Returns an array of { title, link, content }.
  */
 export async function scrapeUrl(url) {
-  const response = await axios.get(url, {
-    headers: { "User-Agent": USER_AGENT },
-    timeout: 30000,
-    maxRedirects: 5,
-  });
+  const response = await fetchWithRetry(url);
 
   const $ = cheerio.load(response.data);
 
@@ -105,8 +169,9 @@ function resolveUrl(base, relative) {
  */
 export async function scrapeSource(sourceId) {
   const source = getSourceById(sourceId);
-  if (!source) throw new Error(`Source ${sourceId} not found`);
-  if (source.status !== "active") throw new Error(`Source ${sourceId} is ${source.status}`);
+  if (!source) throw new Error(`Zrodlo #${sourceId} nie istnieje.`);
+  if (source.status === "frozen") throw new Error(`Zrodlo "${source.name}" jest zamrozone. Odblokuj je przed scrapowaniem.`);
+  if (source.status === "deleted") throw new Error(`Zrodlo "${source.name}" zostalo usuniete.`);
 
   const items = await scrapeUrl(source.url);
 
